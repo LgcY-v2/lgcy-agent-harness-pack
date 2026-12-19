@@ -1,133 +1,73 @@
-"""Native Windows DPAPI encrypted secret vault for Omny Automation.
+"""Zero-dependency Windows DPAPI secret vault for AI coding agents and MCP servers.
 
-Secrets are encrypted to the current Windows user account via CryptProtectData
-and stored as opaque base64 blobs in ~/.omny/automation/vault.dpapi.json.
-HTTP/UI reads expose only masked metadata (configured, last-4 hint, updated_at);
-plaintext is resolved strictly in-process for outbound authenticated API calls
-and is never logged, returned over HTTP, or placed in agent prompts.
+Secrets are encrypted to the current Windows user account via Win32 CryptProtectData
+and stored as opaque base64 blobs in vault.dpapi.json. Agents and UI layers only ever
+see masked metadata (configured status + last-4 hint); plaintext is resolved strictly
+in-process or injected directly into a child process environment via `exec`.
 """
 from __future__ import annotations
 
+import argparse
 import base64
+import contextlib
 import ctypes
 from ctypes import wintypes
 from datetime import datetime, timezone
+import getpass
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+import time
 
 UTC = timezone.utc
-
-# Known secret slots for Omny Automation (extensible to custom keys).
-CATALOG = (
-    {
-        "key_id": "typefully_api_key",
-        "label": "Typefully API Key (Recommended)",
-        "provider": "Typefully API v2",
-        "group": "publishing",
-        "required_for": "Primary multi-platform publishing, X threads, X Articles, media uploads, queue & cross-posting (X, LinkedIn, Threads, Bluesky, Mastodon, Substack)",
-        "docs_url": "https://typefully.com/?settings=api",
-    },
-    {
-        "key_id": "xai_api_key",
-        "label": "xAI Grok API Key (Optional)",
-        "provider": "xAI API",
-        "group": "research",
-        "required_for": "Optional pay-as-you-go Live X Search (~$5 / 1k posts), cheaper than $30/mo Grok Bot",
-        "docs_url": "https://console.x.ai/",
-    },
-    {
-        "key_id": "x_api_bearer",
-        "label": "X API v2 App Bearer Token (Optional)",
-        "provider": "X Official API",
-        "group": "research",
-        "required_for": "Optional raw X API public lookup & follower count sync (not required when using Typefully)",
-        "docs_url": "https://developer.x.com/en/portal/dashboard",
-    },
-    {
-        "key_id": "x_oauth2_token",
-        "label": "X API v2 User OAuth 2.0 Token (Optional)",
-        "provider": "X Official API",
-        "group": "publishing",
-        "required_for": "Optional direct X posting without Typefully (must be a User OAuth 2.0 Access Token, not a Client Secret)",
-        "docs_url": "https://developer.x.com/en/portal/dashboard",
-    },
-    {
-        "key_id": "x_oauth1_consumer_key",
-        "label": "X OAuth 1.0a Consumer Key (Optional)",
-        "provider": "X Official API",
-        "group": "publishing_oauth1",
-        "required_for": "Optional direct HMAC-SHA1 X posting without Typefully",
-        "docs_url": "https://developer.x.com/en/portal/dashboard",
-    },
-    {
-        "key_id": "x_oauth1_consumer_secret",
-        "label": "X OAuth 1.0a Consumer Secret (Optional)",
-        "provider": "X Official API",
-        "group": "publishing_oauth1",
-        "required_for": "Pairs with Consumer Key for direct X API v2 requests",
-        "docs_url": "https://developer.x.com/en/portal/dashboard",
-    },
-    {
-        "key_id": "x_oauth1_access_token",
-        "label": "X OAuth 1.0a Access Token (Optional)",
-        "provider": "X Official API",
-        "group": "publishing_oauth1",
-        "required_for": "Account-scoped direct X posting token (not needed when using Typefully)",
-        "docs_url": "https://developer.x.com/en/portal/dashboard",
-    },
-    {
-        "key_id": "x_oauth1_access_secret",
-        "label": "X OAuth 1.0a Access Token Secret (Optional)",
-        "provider": "X Official API",
-        "group": "publishing_oauth1",
-        "required_for": "Account-scoped signing secret (not needed when using Typefully)",
-        "docs_url": "https://developer.x.com/en/portal/dashboard",
-    },
-)
-
-CATALOG_BY_ID = {entry["key_id"]: entry for entry in CATALOG}
 KEY_RE_ALLOWED = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_-.")
+DEFAULT_ENTROPY = b"win-dpapi-agent-vault-v1"
+CRYPTPROTECT_UI_FORBIDDEN = 0x1
+LOCK_TIMEOUT_SECONDS = 5.0
+MAX_SECRET_LENGTH = 4096
+
+_WIN32_DLLS: tuple[ctypes.WinDLL, ctypes.WinDLL] | None = None
 
 
 class VaultError(ValueError):
-    """Raised when a vault key or DPAPI operation fails."""
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _vault_path(home: Path) -> Path:
-    folder = Path(home) / "automation"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / "vault.dpapi.json"
-
-
-def _validate_key_id(key_id: str) -> str:
-    clean = str(key_id or "").strip().lower()
-    if not clean or len(clean) > 64 or any(ch not in KEY_RE_ALLOWED for ch in clean):
-        raise VaultError("Key ID must use 1-64 lowercase letters, digits, '_', '-', or '.'.")
-    return clean
+    """Raised on invalid key IDs, corrupt vault stores, or failed Win32 DPAPI calls."""
 
 
 class _DATA_BLOB(ctypes.Structure):
     _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
 
 
-def _dpapi_available() -> bool:
+def default_store_path() -> Path:
+    env_path = os.environ.get("DPAPI_VAULT_PATH", "").strip()
+    if env_path:
+        return Path(env_path).expanduser().resolve()
+    return Path.home() / ".dpapi-agent-vault" / "vault.dpapi.json"
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def validate_key_id(key_id: str) -> str:
+    clean = str(key_id or "").strip().lower()
+    if not clean or len(clean) > 64 or any(ch not in KEY_RE_ALLOWED for ch in clean):
+        raise VaultError("key_id must use 1-64 lowercase letters, digits, '_', '-', or '.'")
+    return clean
+
+
+def dpapi_available() -> bool:
     return os.name == "nt"
 
 
-def dpapi_protect(plaintext: bytes, entropy: bytes = b"omny-automation-vault-v1") -> bytes:
-    """Encrypt bytes using Windows DPAPI bound to the current Windows user."""
-    if not _dpapi_available():
-        raise VaultError("Windows DPAPI is only available on Windows hosts.")
-    if not plaintext:
-        raise VaultError("Secret value cannot be empty.")
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
+def _win32_crypto_dlls() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:
+    global _WIN32_DLLS
+    if _WIN32_DLLS is not None:
+        return _WIN32_DLLS
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     crypt32.CryptProtectData.argtypes = [
         ctypes.POINTER(_DATA_BLOB),
         wintypes.LPCWSTR,
@@ -138,42 +78,6 @@ def dpapi_protect(plaintext: bytes, entropy: bytes = b"omny-automation-vault-v1"
         ctypes.POINTER(_DATA_BLOB),
     ]
     crypt32.CryptProtectData.restype = wintypes.BOOL
-    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-    kernel32.LocalFree.restype = ctypes.c_void_p
-
-    in_buf = (ctypes.c_byte * len(plaintext)).from_buffer_copy(plaintext)
-    in_blob = _DATA_BLOB(len(plaintext), in_buf)
-    ent_buf = (ctypes.c_byte * len(entropy)).from_buffer_copy(entropy)
-    ent_blob = _DATA_BLOB(len(entropy), ent_buf)
-    out_blob = _DATA_BLOB()
-
-    CRYPTPROTECT_UI_FORBIDDEN = 0x1
-    ok = crypt32.CryptProtectData(
-        ctypes.byref(in_blob),
-        "Omny Automation Vault",
-        ctypes.byref(ent_blob),
-        None,
-        None,
-        CRYPTPROTECT_UI_FORBIDDEN,
-        ctypes.byref(out_blob),
-    )
-    if not ok:
-        raise VaultError(f"DPAPI CryptProtectData failed (win32 error {ctypes.GetLastError()}).")
-    try:
-        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
-    finally:
-        if out_blob.pbData:
-            kernel32.LocalFree(out_blob.pbData)
-
-
-def dpapi_unprotect(ciphertext: bytes, entropy: bytes = b"omny-automation-vault-v1") -> bytes:
-    """Decrypt DPAPI bytes bound to the current Windows user."""
-    if not _dpapi_available():
-        raise VaultError("Windows DPAPI is only available on Windows hosts.")
-    if not ciphertext:
-        raise VaultError("Ciphertext is empty.")
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
     crypt32.CryptUnprotectData.argtypes = [
         ctypes.POINTER(_DATA_BLOB),
         ctypes.POINTER(wintypes.LPWSTR),
@@ -186,26 +90,65 @@ def dpapi_unprotect(ciphertext: bytes, entropy: bytes = b"omny-automation-vault-
     crypt32.CryptUnprotectData.restype = wintypes.BOOL
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
     kernel32.LocalFree.restype = ctypes.c_void_p
+    _WIN32_DLLS = (crypt32, kernel32)
+    return _WIN32_DLLS
 
-    in_buf = (ctypes.c_byte * len(ciphertext)).from_buffer_copy(ciphertext)
-    in_blob = _DATA_BLOB(len(ciphertext), in_buf)
-    ent_buf = (ctypes.c_byte * len(entropy)).from_buffer_copy(entropy)
-    ent_blob = _DATA_BLOB(len(entropy), ent_buf)
+
+def _bytes_blob(data: bytes) -> tuple[_DATA_BLOB, ctypes.Array]:
+    buf = (ctypes.c_byte * len(data)).from_buffer_copy(data)
+    return _DATA_BLOB(len(data), buf), buf
+
+
+def dpapi_protect(plaintext: bytes, entropy: bytes = DEFAULT_ENTROPY) -> bytes:
+    if not dpapi_available():
+        raise VaultError("Windows DPAPI requires a Windows host")
+    if not plaintext:
+        raise VaultError("secret value cannot be empty")
+    crypt32, kernel32 = _win32_crypto_dlls()
+    in_blob, _in_buf = _bytes_blob(plaintext)
+    ent_blob, _ent_buf = _bytes_blob(entropy) if entropy else (None, None)
     out_blob = _DATA_BLOB()
-    desc = wintypes.LPWSTR()
 
-    CRYPTPROTECT_UI_FORBIDDEN = 0x1
-    ok = crypt32.CryptUnprotectData(
+    ok = crypt32.CryptProtectData(
         ctypes.byref(in_blob),
-        ctypes.byref(desc),
-        ctypes.byref(ent_blob),
+        "win-dpapi-agent-vault",
+        ctypes.byref(ent_blob) if ent_blob is not None else None,
         None,
         None,
         CRYPTPROTECT_UI_FORBIDDEN,
         ctypes.byref(out_blob),
     )
     if not ok:
-        raise VaultError(f"DPAPI CryptUnprotectData failed (win32 error {ctypes.GetLastError()}).")
+        raise VaultError(f"CryptProtectData failed (win32 error {ctypes.get_last_error()})")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        if out_blob.pbData:
+            kernel32.LocalFree(out_blob.pbData)
+
+
+def dpapi_unprotect(ciphertext: bytes, entropy: bytes = DEFAULT_ENTROPY) -> bytes:
+    if not dpapi_available():
+        raise VaultError("Windows DPAPI requires a Windows host")
+    if not ciphertext:
+        raise VaultError("ciphertext is empty")
+    crypt32, kernel32 = _win32_crypto_dlls()
+    in_blob, _in_buf = _bytes_blob(ciphertext)
+    ent_blob, _ent_buf = _bytes_blob(entropy) if entropy else (None, None)
+    out_blob = _DATA_BLOB()
+    desc = wintypes.LPWSTR()
+
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(in_blob),
+        ctypes.byref(desc),
+        ctypes.byref(ent_blob) if ent_blob is not None else None,
+        None,
+        None,
+        CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(out_blob),
+    )
+    if not ok:
+        raise VaultError(f"CryptUnprotectData failed (win32 error {ctypes.get_last_error()})")
     try:
         return ctypes.string_at(out_blob.pbData, out_blob.cbData)
     finally:
@@ -215,151 +158,249 @@ def dpapi_unprotect(ciphertext: bytes, entropy: bytes = b"omny-automation-vault-
             kernel32.LocalFree(out_blob.pbData)
 
 
-def _read_store(home: Path) -> dict:
-    path = _vault_path(home)
-    if not path.is_file():
-        return {"schema": 1, "backend": "windows-dpapi", "secrets": {}}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("secrets"), dict):
-            return data
-    except (OSError, ValueError):
-        pass
-    return {"schema": 1, "backend": "windows-dpapi", "secrets": {}}
-
-
-def _write_store(home: Path, store: dict) -> None:
-    path = _vault_path(home)
-    fd, tmp = tempfile.mkstemp(prefix=".vault-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(store, handle, indent=2, sort_keys=True)
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def _hint_for(value: str) -> str:
     clean = value.strip()
-    if len(clean) >= 10:
-        return "••••" + clean[-4:]
-    return "••••"
+    return ("****" + clean[-4:]) if len(clean) >= 10 else "****"
 
 
-def set_secret(home: Path, key_id: str, value: str, *, label: str = "", provider: str = "") -> dict:
-    """Seal a secret via Windows DPAPI and return masked metadata only."""
-    clean_id = _validate_key_id(key_id)
-    secret = str(value or "").strip()
-    if not secret:
-        raise VaultError("Enter a non-empty secret value.")
-    if len(secret) > 4096:
-        raise VaultError("Secret exceeds 4096 characters.")
-    sealed = dpapi_protect(secret.encode("utf-8"))
-    store = _read_store(home)
-    meta = CATALOG_BY_ID.get(clean_id, {})
-    now = _now()
-    entry = {
-        "blob_b64": base64.b64encode(sealed).decode("ascii"),
-        "hint": _hint_for(secret),
-        "label": (label or meta.get("label") or clean_id).strip()[:80],
-        "provider": (provider or meta.get("provider") or "Custom").strip()[:40],
-        "updated_at": now,
-    }
-    store["secrets"][clean_id] = entry
-    _write_store(home, store)
-    return {
-        "key_id": clean_id,
-        "label": entry["label"],
-        "provider": entry["provider"],
-        "configured": True,
-        "hint": entry["hint"],
-        "updated_at": now,
-        "backend": "windows-dpapi",
-    }
+def _acquire_fd_lock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def delete_secret(home: Path, key_id: str) -> dict:
-    clean_id = _validate_key_id(key_id)
-    store = _read_store(home)
-    existed = clean_id in store["secrets"]
-    store["secrets"].pop(clean_id, None)
-    _write_store(home, store)
-    return {"key_id": clean_id, "deleted": existed, "configured": False}
+def _release_fd_lock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-def has_secret(home: Path, key_id: str) -> bool:
-    clean_id = _validate_key_id(key_id)
-    store = _read_store(home)
-    return clean_id in store["secrets"]
+@contextlib.contextmanager
+def _store_lock(lock_path: Path, timeout: float = LOCK_TIMEOUT_SECONDS):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+    locked = False
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                _acquire_fd_lock(fd)
+                locked = True
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise VaultError(f"timed out waiting for vault lock '{lock_path}'") from exc
+                time.sleep(0.01)
+        yield
+    finally:
+        if locked:
+            try:
+                _release_fd_lock(fd)
+            except OSError:
+                pass
+        os.close(fd)
 
 
-def resolve_secret(home: Path, key_id: str) -> str | None:
-    """Internal backend-only decryption. NEVER return this value to UI/logs."""
-    clean_id = _validate_key_id(key_id)
-    store = _read_store(home)
-    rec = store["secrets"].get(clean_id)
-    if not rec or not rec.get("blob_b64"):
-        return None
-    raw = base64.b64decode(rec["blob_b64"].encode("ascii"))
-    return dpapi_unprotect(raw).decode("utf-8")
+class AgentVault:
+    """DPAPI-backed encrypted key store with masked inspection and in-process resolution."""
 
+    def __init__(self, path: Path | str | None = None, entropy: bytes = DEFAULT_ENTROPY):
+        self.path = Path(path).expanduser().resolve() if path else default_store_path()
+        self.entropy = entropy
+        self._lock_path = self.path.with_name(self.path.name + ".lock")
 
-def list_secrets(home: Path) -> dict:
-    """Return catalog + custom secret slots with masked status only (zero plaintext)."""
-    store = _read_store(home)
-    saved = store.get("secrets", {})
-    items = []
-    seen = set()
-    for spec in CATALOG:
-        kid = spec["key_id"]
-        seen.add(kid)
-        rec = saved.get(kid)
-        items.append({
-            "key_id": kid,
-            "label": spec["label"],
-            "provider": spec["provider"],
-            "group": spec["group"],
-            "required_for": spec["required_for"],
-            "docs_url": spec["docs_url"],
-            "configured": bool(rec),
-            "hint": rec.get("hint", "") if rec else "",
-            "updated_at": rec.get("updated_at") if rec else None,
-            "custom": False,
-        })
-    for kid, rec in sorted(saved.items()):
-        if kid in seen:
-            continue
-        items.append({
-            "key_id": kid,
-            "label": rec.get("label", kid),
-            "provider": rec.get("provider", "Custom"),
-            "group": "custom",
-            "required_for": "Custom automation credential",
-            "docs_url": "",
+    def _read(self) -> dict:
+        if not self.path.exists():
+            return {"schema": 1, "backend": "windows-dpapi", "secrets": {}}
+        if not self.path.is_file():
+            raise VaultError(f"vault path '{self.path}' is not a regular file")
+        try:
+            raw_text = self.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise VaultError(f"failed to read vault '{self.path}': {exc}") from exc
+        try:
+            data = json.loads(raw_text)
+        except ValueError as exc:
+            raise VaultError(f"vault file '{self.path}' contains invalid JSON: {exc}") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("secrets"), dict):
+            raise VaultError(f"vault file '{self.path}' has an invalid schema")
+        return data
+
+    def _write(self, store: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".vault-", suffix=".tmp", dir=str(self.path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(store, handle, indent=2, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def set(self, key_id: str, value: str, *, label: str = "", provider: str = "") -> dict:
+        clean_id = validate_key_id(key_id)
+        secret = str(value or "").strip()
+        if not secret:
+            raise VaultError("secret value cannot be empty")
+        if len(secret) > MAX_SECRET_LENGTH:
+            raise VaultError(f"secret exceeds {MAX_SECRET_LENGTH} characters")
+        sealed = dpapi_protect(secret.encode("utf-8"), self.entropy)
+        now = _now()
+        entry = {
+            "blob_b64": base64.b64encode(sealed).decode("ascii"),
+            "hint": _hint_for(secret),
+            "label": (label or clean_id).strip()[:80],
+            "provider": (provider or "custom").strip()[:40],
+            "updated_at": now,
+        }
+        with _store_lock(self._lock_path):
+            store = self._read()
+            store["secrets"][clean_id] = entry
+            self._write(store)
+        return {
+            "key_id": clean_id,
             "configured": True,
-            "hint": rec.get("hint", "••••"),
-            "updated_at": rec.get("updated_at"),
-            "custom": True,
-        })
-    configured_ids = {i["key_id"] for i in items if i["configured"]}
-    has_x_oauth1 = all(k in configured_ids for k in (
-        "x_oauth1_consumer_key", "x_oauth1_consumer_secret",
-        "x_oauth1_access_token", "x_oauth1_access_secret",
-    ))
-    return {
-        "backend": "windows-dpapi" if _dpapi_available() else "unavailable",
-        "dpapi_available": _dpapi_available(),
-        "configured_count": len(configured_ids),
-        "capabilities": {
-            "x_publish_oauth2": "x_oauth2_token" in configured_ids,
-            "x_publish_oauth1": has_x_oauth1,
-            "x_read_bearer": "x_api_bearer" in configured_ids,
-            "xai_live_search": "xai_api_key" in configured_ids,
-            "typefully_publish": "typefully_api_key" in configured_ids,
-        },
-        "items": items,
-    }
+            "hint": entry["hint"],
+            "label": entry["label"],
+            "provider": entry["provider"],
+            "updated_at": now,
+        }
+
+    def delete(self, key_id: str) -> dict:
+        clean_id = validate_key_id(key_id)
+        with _store_lock(self._lock_path):
+            store = self._read()
+            existed = clean_id in store["secrets"]
+            if existed:
+                store["secrets"].pop(clean_id, None)
+                self._write(store)
+        return {"key_id": clean_id, "deleted": existed, "configured": False}
+
+    def has(self, key_id: str) -> bool:
+        clean_id = validate_key_id(key_id)
+        return clean_id in self._read().get("secrets", {})
+
+    def resolve(self, key_id: str) -> str | None:
+        """Decrypt strictly in-process. Never serialize or print the return value."""
+        clean_id = validate_key_id(key_id)
+        rec = self._read().get("secrets", {}).get(clean_id)
+        if not rec or not rec.get("blob_b64"):
+            return None
+        try:
+            raw = base64.b64decode(rec["blob_b64"].encode("ascii"), validate=True)
+        except ValueError as exc:
+            raise VaultError(f"secret '{clean_id}' has corrupted base64 payload") from exc
+        return dpapi_unprotect(raw, self.entropy).decode("utf-8")
+
+    def list_masked(self) -> dict:
+        """Return safe masked metadata only; plaintext is never read or returned."""
+        saved = self._read().get("secrets", {})
+        items = []
+        for kid, rec in sorted(saved.items()):
+            items.append({
+                "key_id": kid,
+                "configured": True,
+                "hint": rec.get("hint", "****"),
+                "label": rec.get("label", kid),
+                "provider": rec.get("provider", "custom"),
+                "updated_at": rec.get("updated_at"),
+            })
+        return {
+            "backend": "windows-dpapi" if dpapi_available() else "unavailable",
+            "path": str(self.path),
+            "configured_count": len(items),
+            "items": items,
+        }
+
+
+def _cmd_exec(vault: AgentVault, mappings: list[str], command: list[str]) -> int:
+    if not command:
+        raise VaultError("provide a command after '--'")
+    env = os.environ.copy()
+    for pair in mappings:
+        if "=" not in pair:
+            raise VaultError(f"invalid --env mapping '{pair}', expected ENV_VAR=key_id")
+        var_name, key_id = pair.split("=", 1)
+        clean_var = var_name.strip()
+        if not clean_var:
+            raise VaultError(f"invalid --env mapping '{pair}', environment variable name cannot be empty")
+        val = vault.resolve(key_id)
+        if val is None:
+            raise VaultError(f"secret '{key_id}' is not configured in vault")
+        env[clean_var] = val
+    try:
+        proc = subprocess.run(command, env=env)
+    except FileNotFoundError as exc:
+        raise VaultError(f"command not found: '{command[0]}'") from exc
+    return int(proc.returncode)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="dpapi-vault", description="Windows DPAPI secret vault for AI agents")
+    parser.add_argument("--path", default=None, help="custom vault.dpapi.json path")
+    sub = parser.add_subparsers(dest="action", required=True)
+
+    p_set = sub.add_parser("set", help="seal a secret interactively or from stdin")
+    p_set.add_argument("key_id")
+    p_set.add_argument("--label", default="")
+    p_set.add_argument("--provider", default="")
+    p_set.add_argument("--stdin", action="store_true", help="read secret from stdin")
+
+    sub.add_parser("list", help="list configured keys with masked hints only")
+
+    p_del = sub.add_parser("delete", help="remove a sealed secret")
+    p_del.add_argument("key_id")
+
+    p_exec = sub.add_parser("exec", help="inject sealed secrets into a child process env")
+    p_exec.add_argument("--env", action="append", default=[], help="ENV_VAR=key_id mapping (repeatable)")
+    p_exec.add_argument("command", nargs=argparse.REMAINDER)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    vault = AgentVault(args.path)
+    try:
+        if args.action == "list":
+            print(json.dumps(vault.list_masked(), indent=2))
+            return 0
+        if args.action == "set":
+            val = sys.stdin.read().strip() if args.stdin else getpass.getpass(f"Secret for {args.key_id}: ")
+            print(json.dumps(vault.set(args.key_id, val, label=args.label, provider=args.provider), indent=2))
+            return 0
+        if args.action == "delete":
+            print(json.dumps(vault.delete(args.key_id), indent=2))
+            return 0
+        if args.action == "exec":
+            cmd = list(args.command)
+            if cmd and cmd[0] == "--":
+                cmd = cmd[1:]
+            return _cmd_exec(vault, args.env, cmd)
+        return 1
+    except VaultError as exc:
+        print(f"dpapi-vault: error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("dpapi-vault: aborted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

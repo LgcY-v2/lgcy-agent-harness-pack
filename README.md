@@ -12,7 +12,7 @@
 
 <p>
   <a href="https://lgcy-v2.github.io/lgcy-agent-harness-pack/"><img src="https://img.shields.io/badge/Open_Live_Drop_Portal-lgcy--v2.github.io-4f46e5?style=for-the-badge" alt="Open Live Drop Portal"></a>
-  <a href="https://lgcy-v2.github.io/lgcy-agent-harness-pack/lgcy-agent-harness-pack-v1.zip"><img src="https://img.shields.io/badge/Download_v1_ZIP-8.5_KB-0284c7?style=for-the-badge" alt="Download v1 ZIP"></a>
+  <a href="https://lgcy-v2.github.io/lgcy-agent-harness-pack/lgcy-agent-harness-pack-v1.zip"><img src="https://img.shields.io/badge/Download_v1_ZIP-19_KB-0284c7?style=for-the-badge" alt="Download v1 ZIP"></a>
 </p>
 
 <p>
@@ -48,10 +48,10 @@ Every file in [`pack/`](pack/) is sanitized, dependency-free, and scoped to one 
 
 | # | File | Measured ROI / Guarantee | What it solves | Drop target |
 | --- | --- | --- | --- | --- |
-| 1 | [`01-win32-dpapi-agent-vault.py`](pack/01-win32-dpapi-agent-vault.py) | 0 bytes plaintext on disk or in agent context (365 lines stdlib) | Seals API keys via Win32 `CryptProtectData`, exposes masked `****` hints to agents, and injects secrets straight into child process env | `tools/dpapi_vault.py` or standalone repo |
+| 1 | [`01-win32-dpapi-agent-vault.py`](pack/01-win32-dpapi-agent-vault.py) | 0 bytes plaintext on disk or in agent context (stdlib-only) | Standalone Win32 `CryptProtectData` vault + CLI (`set`, `list`, `delete`, `exec`), lockfile-serialized atomic writes, and fail-closed corruption checks | `tools/dpapi_vault.py` or standalone repo |
 | 2 | [`02-perspective-handoff-and-token-roi.md`](pack/02-perspective-handoff-and-token-roi.md) | -51% to -59% token burn; 4/4 patches audited in 2.92 min | 4-part perspective handoff filter, `progress_per_1k_tokens` audits, Skills 2.0 Rule of Three, and `medium` tiering with fresh blind readers | `.agents/skills/` or `AGENTS.md` |
-| 3 | [`03-8x-pixel-crop-ui-qa-protocol.md`](pack/03-8x-pixel-crop-ui-qa-protocol.md) | 1/36 to 11/12 1px bug detection (0 false alarms) | 100% and 125% DPI capture, 4 CSS px multiple rule, ink-to-edge measurement, rest + 300ms settle diff, and blind before/after keep test | `.agents/skills/` or `AGENTS.md` |
-| 4 | [`04-fast-windows-shell-mcp-blueprint.md`](pack/04-fast-windows-shell-mcp-blueprint.md) | 10.5x shell speedup (824ms to 78ms; 1.2ms built-ins) | 3-tool MCP schema (`run`, `run_batch`, `session`), 8.2 KB diagnostic-first digest, `CREATE_NO_WINDOW`, suspended Job Object cleanup, 37-key env allowlist | Architecture spec for custom MCP shell |
+| 3 | [`03-8x-pixel-crop-ui-qa-protocol.md`](pack/03-8x-pixel-crop-ui-qa-protocol.md) + [`03-8x-pixel-crop-ui-qa.py`](pack/03-8x-pixel-crop-ui-qa.py) | 1/36 to 11/12 1px bug detection (0 false alarms) | 100%/125% DPI protocol plus runnable zero-dep 8x nearest-neighbor `crop`, rest+300ms pixel `diff`, and randomized `blind` A/B pair generator | `.agents/skills/` + `tools/` |
+| 4 | [`04-fast-windows-shell-mcp-blueprint.md`](pack/04-fast-windows-shell-mcp-blueprint.md) + [`04-fast-windows-shell-runner.py`](pack/04-fast-windows-shell-runner.py) | 10.5x shell speedup (824ms to 78ms; 1.2ms built-ins) | Architecture spec plus runnable hidden Win32 Job Object runner (`CREATE_SUSPENDED` + `AssignProcessToJobObject` + `NtResumeProcess`), explicit 37-key env allowlist, 8.2 KB diagnostic-first digest, and local `bench` | `tools/` or custom MCP shell |
 | 5 | [`05-typefully-dpapi-automation-recipe.md`](pack/05-typefully-dpapi-automation-recipe.md) | 1 API call to 6 platforms; 0 plaintext tokens | Multi-platform X/LinkedIn/Threads/Bluesky/Mastodon/Substack scheduling with Typefully API v2, off-round-minute queues, and S3 presigned upload fix | Automation worker / social publishing pipeline |
 
 ## Install in 30 Seconds
@@ -78,8 +78,15 @@ New-Item -ItemType Directory -Force ".agents\skills\lgcy-harness" | Out-Null
 Copy-Item "lgcy-agent-harness-pack-v1\02-perspective-handoff-and-token-roi.md" ".agents\skills\lgcy-harness\"
 Copy-Item "lgcy-agent-harness-pack-v1\03-8x-pixel-crop-ui-qa-protocol.md" ".agents\skills\lgcy-harness\"
 
-# 2. Verify the Win32 DPAPI vault immediately (zero pip installs required)
+# 2. Verify the Win32 DPAPI vault, pixel QA helper, and shell runner immediately (zero pip installs required)
 python lgcy-agent-harness-pack-v1\01-win32-dpapi-agent-vault.py list
+python lgcy-agent-harness-pack-v1\04-fast-windows-shell-runner.py bench --samples 3
+```
+
+Run the pack's test suite from a local checkout:
+
+```powershell
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 Prefer an interactive browser view before downloading? Open the live portal at [https://lgcy-v2.github.io/lgcy-agent-harness-pack/](https://lgcy-v2.github.io/lgcy-agent-harness-pack/).

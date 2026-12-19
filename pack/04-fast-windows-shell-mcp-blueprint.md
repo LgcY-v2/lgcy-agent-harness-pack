@@ -14,3 +14,17 @@
 3. **Zero focus steal:** Spawn every child process with `CREATE_NO_WINDOW`.
 4. **Atomic Job Object containment:** Create suspended (`CREATE_SUSPENDED`), attach via `AssignProcessToJobObject`, then resume (`NtResumeProcess`) so no orphan subprocesses survive timeouts.
 5. **37-key environment allowlist:** Never inherit parent shell secrets into agent child processes.
+
+## Runnable Companion (`04-fast-windows-shell-runner.py`)
+Zero-dependency Windows 11 runner implementing the 37-key environment allowlist, `CREATE_NO_WINDOW`, suspended Job Object containment (`CREATE_SUSPENDED` -> `AssignProcessToJobObject` -> `NtResumeProcess`), 8.2 KB diagnostic-first output digest, and a local latency benchmark:
+
+```powershell
+# Inspect the 37 allowlisted environment variable names
+python pack/04-fast-windows-shell-runner.py env-keys
+
+# Run a command hidden with Job Object cleanup and sanitized env
+python pack/04-fast-windows-shell-runner.py run --timeout 15 -- git status --short
+
+# Measure actual host latencies (in-process read/grep, direct git, cold PowerShell)
+python pack/04-fast-windows-shell-runner.py bench --samples 5
+```
