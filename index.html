@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LgcY Agent Harness Skill Pack v1 · Free Open-Source Drop</title>
+<meta name="description" content="5 verified production files for AI coding agents: 824ms to 78ms shell architecture, 365-line Win32 DPAPI secret vault, 8x pixel-crop UI QA, and perspective-modeled handoffs.">
+<style>
+:root {
+  --bg: #fbfbfe;
+  --ink: #11111a;
+  --ink-2: #49485d;
+  --ink-3: #6c6b80;
+  --line: rgba(17, 17, 26, 0.1);
+  --sheet: #ffffff;
+  --accent: #4f46e5;
+  --accent-2: #0284c7;
+  --ok: #137a55;
+  --ok-soft: rgba(19, 122, 85, 0.1);
+  --lift: 0 0 0 1px rgba(17, 17, 26, 0.065), 0 24px 54px -26px rgba(34, 32, 92, 0.22);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(54rem 34rem at 12% 0%, rgba(52, 211, 153, 0.18), transparent 68%),
+    radial-gradient(54rem 34rem at 92% 4%, rgba(56, 189, 248, 0.2), transparent 68%),
+    radial-gradient(60rem 36rem at 85% 96%, rgba(168, 85, 247, 0.16), transparent 70%),
+    var(--bg);
+  color: var(--ink);
+  font: 450 15px/1.55 Figtree, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  padding: 28px 20px 72px;
+}
+.shell { max-width: 980px; margin: 0 auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 40px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 660; font-size: 15px; letter-spacing: -0.01em; }
+.brand-dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, #38bdf8, #6366f1); }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px; border-radius: 99px; font-size: 13px; font-weight: 600; background: rgba(79, 70, 229, 0.09); color: var(--accent); }
+.hero { text-align: center; max-width: 780px; margin: 0 auto 38px; }
+.eyebrow { display: inline-block; background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 650; padding: 5px 12px; border-radius: 8px; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 18px; }
+h1 { font-size: clamp(36px, 5vw, 54px); line-height: 1.06; font-weight: 760; letter-spacing: -0.035em; }
+.grad { background: linear-gradient(90deg, #0284c7, #6366f1, #a855f7); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.lead { margin-top: 16px; font-size: 17px; color: var(--ink-2); }
+.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 34px 0; }
+.m { background: rgba(255,255,255,0.78); border: 1px solid var(--line); border-radius: 16px; padding: 18px 16px; text-align: left; }
+.m strong { display: block; font-size: 26px; line-height: 1.1; font-weight: 740; letter-spacing: -0.03em; color: var(--ink); }
+.m span { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-3); }
+.grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 24px; align-items: start; }
+.sheet { background: var(--sheet); box-shadow: var(--lift); border-radius: 20px; padding: 26px; }
+h2 { font-size: 17px; font-weight: 680; letter-spacing: -0.015em; margin-bottom: 6px; }
+.dim { color: var(--ink-3); font-size: 13.5px; }
+.files { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.file-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); }
+.fnum { width: 26px; height: 26px; border-radius: 8px; background: rgba(79,70,229,0.1); color: var(--accent); font-weight: 700; font-size: 12.5px; display: grid; place-items: center; flex: none; margin-top: 1px; }
+.file-row b { display: block; font-size: 14px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+.file-row small { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.step { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.step-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin-bottom: 6px; }
+.row-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 40px; padding: 0 16px; border-radius: 10px; border: 0; font: 600 13.5px/1 inherit; cursor: pointer; text-decoration: none; transition: transform 0.1s, opacity 0.15s; }
+.btn:active { transform: scale(0.985); }
+.btn.main { background: var(--accent); color: #fff; }
+.btn.main:hover { opacity: 0.92; }
+.btn.soft { background: rgba(17,17,26,0.065); color: var(--ink); }
+.btn.soft:hover { background: rgba(17,17,26,0.11); }
+.btn.ok { background: var(--ok); color: #fff; width: 100%; height: 44px; font-size: 14.5px; }
+input[type="url"] { width: 100%; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); font: inherit; font-size: 13.5px; margin-top: 8px; }
+input[type="url"]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,70,229,0.12); }
+.unlock-box { margin-top: 18px; padding: 16px; border-radius: 14px; background: var(--ok-soft); border: 1px solid rgba(19, 122, 85, 0.22); display: none; }
+.unlock-box.on { display: block; }
+.unlock-box h3 { font-size: 14.5px; color: var(--ok); margin-bottom: 8px; }
+pre { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #12121c; color: #e8e7f5; font: 12.5px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-x: auto; }
+.direct-note { margin-top: 14px; font-size: 12.5px; color: var(--ink-3); text-align: center; }
+.direct-note button { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+footer { margin-top: 44px; text-align: center; font-size: 13px; color: var(--ink-3); }
+footer a { color: var(--ink); font-weight: 600; text-decoration: none; }
+@media (max-width: 820px) {
+  .metrics { grid-template-columns: repeat(2, 1fr); }
+  .grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand"><span class="brand-dot"></span>LgcY · Agent Craft Drops</div>
+    <span class="pill" id="stats-pill">Free Open-Source Pack · v1.0</span>
+  </header>
+
+  <section class="hero">
+    <span class="eyebrow">Step-by-Step Builder Kit · 5 Production Files</span>
+    <h1>LgcY Agent Harness <span class="grad">Skill Pack</span></h1>
+    <p class="lead">The exact zero-bloat files we use daily across Claude, Codex, and Gemini on Windows 11. Zero fluff, real measured benchmarks, ready to drop into your workspace.</p>
+  </section>
+
+  <section class="metrics">
+    <div class="m"><strong>10.5x</strong><span>Warm shell speedup (824ms to 78ms)</span></div>
+    <div class="m"><strong>11 / 12</strong><span>1px UI bugs caught at 8x crop vs 1/36</span></div>
+    <div class="m"><strong>365 loc</strong><span>Stdlib Win32 DPAPI zero-plaintext vault</span></div>
+    <div class="m"><strong>-55%</strong><span>Token burn via medium + blind readers</span></div>
+  </section>
+
+  <div class="grid">
+    <section class="sheet">
+      <h2>What is inside the ZIP</h2>
+      <p class="dim">Sanitized, dependency-free files you can inspect in 2 minutes and run immediately.</p>
+      <div class="files">
+        <div class="file-row"><span class="fnum">1</span><div><b>01-win32-dpapi-agent-vault.py</b><small>Complete stdlib ctypes Windows DPAPI vault so agents execute API calls without reading plaintext keys.</small></div></div>
+        <div class="file-row"><span class="fnum">2</span><div><b>02-perspective-handoff-and-token-roi.md</b><small>Drop-in AGENTS.md skill for 4-part perspective handoffs, progress-per-1k-tokens audits, and Skills 2.0 Rule of Three.</small></div></div>
+        <div class="file-row"><span class="fnum">3</span><div><b>03-8x-pixel-crop-ui-qa-protocol.md</b><small>100%/125% DPI 4px-multiple rule, rest + 300ms animation settle diff, and blind before/after keep test.</small></div></div>
+        <div class="file-row"><span class="fnum">4</span><div><b>04-fast-windows-shell-mcp-blueprint.md</b><small>3-tool shell MCP + 8.2KB diagnostic-first digest + suspended Job Objects + 37-key env allowlist.</small></div></div>
+        <div class="file-row"><span class="fnum">5</span><div><b>05-typefully-dpapi-automation-recipe.md</b><small>Multi-platform X/LinkedIn/Threads/Bluesky automation with presigned S3 media uploads and 7-day organic slots.</small></div></div>
+      </div>
+    </section>
+
+    <aside class="sheet">
+      <h2>Unlock Instant Download</h2>
+      <p class="dim">Share the drop link with another builder (or verify your X post link) to unlock the full ZIP + one-liner setup.</p>
+
+      <div class="step">
+        <div class="step-label">Step 1 · Copy or Share on X</div>
+        <div class="row-acts">
+          <button type="button" class="btn soft" id="copy-link">Copy drop link</button>
+          <a class="btn main" id="share-x" target="_blank" rel="noopener noreferrer">Share on X ↗</a>
+        </div>
+      </div>
+
+      <form class="step" id="unlock-form">
+        <div class="step-label">Step 2 · Paste your X post or drop link</div>
+        <input type="url" id="proof-url" placeholder="https://x.com/yourhandle/status/..." required>
+        <div class="row-acts">
+          <button type="submit" class="btn main" style="width:100%;">Unlock Skill Pack ZIP</button>
+        </div>
+      </form>
+
+      <div class="unlock-box" id="unlock-box">
+        <h3>Unlocked · Ready to Download</h3>
+        <a class="btn ok" href="./lgcy-agent-harness-pack-v1.zip" download>Download lgcy-agent-harness-pack-v1.zip</a>
+        <pre id="curl-cmd">curl -LO https://lgcy-v2.github.io/lgcy-agent-harness-pack/lgcy-agent-harness-pack-v1.zip</pre>
+      </div>
+
+      <p class="direct-note">Prefer direct open-source access? <button type="button" id="direct-open">Unlock directly without sharing</button></p>
+    </aside>
+  </div>
+
+  <footer>Built in public by <a href="https://x.com/raiychuu" target="_blank" rel="noopener noreferrer">LgcY (@raiychuu)</a> · <a href="https://github.com/LgcY-v2/lgcy-agent-harness-pack" target="_blank" rel="noopener noreferrer">Inspect &amp; Star on GitHub ↗</a></footer>
+</div>
+
+<script>
+const shareText = encodeURIComponent("Grabbing @raiychuu's free Agent Harness Skill Pack v1 (824ms->78ms shell architecture, 365-line Win32 DPAPI vault, 8x pixel-crop QA):");
+const pageUrl = location.origin + location.pathname;
+const baseDir = location.origin + location.pathname.replace(/[^/]*$/, '');
+document.getElementById('share-x').href = `https://x.com/intent/tweet?text=${shareText}&url=${encodeURIComponent(pageUrl)}`;
+document.getElementById('curl-cmd').textContent = `curl -LO ${baseDir}lgcy-agent-harness-pack-v1.zip`;
+
+async function loadStats() {
+  try {
+    const r = await fetch('/api/stats');
+    const d = await r.json();
+    if (d.downloads > 0 || d.unlocks > 0) {
+      document.getElementById('stats-pill').textContent = `${d.unlocks} unlocked · ${d.downloads} downloads`;
+    }
+  } catch {}
+}
+
+async function doUnlock(mode, url) {
+  try {
+    await fetch('/api/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, url: url || '' }),
+    });
+  } catch {}
+  document.getElementById('unlock-box').classList.add('on');
+  loadStats();
+}
+
+document.getElementById('copy-link').onclick = async e => {
+  try { await navigator.clipboard.writeText(pageUrl); e.target.textContent = 'Link copied ✓'; } catch {}
+};
+document.getElementById('unlock-form').onsubmit = e => {
+  e.preventDefault();
+  doUnlock('share_link', document.getElementById('proof-url').value.trim());
+};
+document.getElementById('direct-open').onclick = () => doUnlock('direct', '');
+loadStats();
+</script>
+</body>
+</html>
