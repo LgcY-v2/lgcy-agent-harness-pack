@@ -38,7 +38,7 @@ Most agent setups lose speed, accuracy, and tokens to three predictable Windows 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-bench-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/pack-bench-light.png">
-  <img alt="Measured Windows 11 benchmarks: 824ms to 78ms warm shell and 1.2ms built-ins, 11 of 12 1px UI bugs caught at 8x crop vs 1 of 36 at 1x, and 51% to 59% lower token burn" src="docs/assets/pack-bench-dark.png" width="100%">
+  <img alt="Measured Windows 11 benchmarks: 824ms to 78ms warm shell and 1.2ms built-ins, 11 of 12 1px UI bugs caught in one test at 8x crop vs 1 of 36 at 1x, and 51% to 59% lower token burn" src="docs/assets/pack-bench-dark.png" width="100%">
 </picture>
 </div>
 
@@ -50,7 +50,7 @@ Every file in [`pack/`](pack/) is sanitized, dependency-free, and scoped to one 
 | --- | --- | --- | --- | --- |
 | 1 | [`01-win32-dpapi-agent-vault.py`](pack/01-win32-dpapi-agent-vault.py) | 0 bytes plaintext on disk or in agent context (stdlib-only) | Standalone Win32 `CryptProtectData` vault + CLI (`set`, `list`, `delete`, `exec`), lockfile-serialized atomic writes, and fail-closed corruption checks | `tools/dpapi_vault.py` or standalone repo |
 | 2 | [`02-perspective-handoff-and-token-roi.md`](pack/02-perspective-handoff-and-token-roi.md) | -51% to -59% token burn; 4/4 patches audited in 2.92 min | 4-part perspective handoff filter, `progress_per_1k_tokens` audits, Skills 2.0 Rule of Three, and `medium` tiering with fresh blind readers | `.agents/skills/` or `AGENTS.md` |
-| 3 | [`03-8x-pixel-crop-ui-qa-protocol.md`](pack/03-8x-pixel-crop-ui-qa-protocol.md) + [`03-8x-pixel-crop-ui-qa.py`](pack/03-8x-pixel-crop-ui-qa.py) | 1/36 to 11/12 1px bug detection (0 false alarms) | 100%/125% DPI protocol plus runnable zero-dep 8x nearest-neighbor `crop`, rest+300ms pixel `diff`, and randomized `blind` A/B pair generator | `.agents/skills/` + `tools/` |
+| 3 | [`03-8x-pixel-crop-ui-qa-protocol.md`](pack/03-8x-pixel-crop-ui-qa-protocol.md) + [`03-8x-pixel-crop-ui-qa.py`](pack/03-8x-pixel-crop-ui-qa.py) | 1/36 to 11/12 1px bug detection in one test (0 false alarms) | 100%/125% DPI protocol plus runnable zero-dep 8x nearest-neighbor `crop`, rest+300ms pixel `diff`, and randomized `blind` A/B pair generator | `.agents/skills/` + `tools/` |
 | 4 | [`04-fast-windows-shell-mcp-blueprint.md`](pack/04-fast-windows-shell-mcp-blueprint.md) + [`04-fast-windows-shell-runner.py`](pack/04-fast-windows-shell-runner.py) | 10.5x shell speedup (824ms to 78ms; 1.2ms built-ins) | Architecture spec plus runnable hidden Win32 Job Object runner (`CREATE_SUSPENDED` + `AssignProcessToJobObject` + `NtResumeProcess`), explicit 37-key env allowlist, 8.2 KB diagnostic-first digest, and local `bench` | `tools/` or custom MCP shell |
 | 5 | [`05-typefully-dpapi-automation-recipe.md`](pack/05-typefully-dpapi-automation-recipe.md) | 1 API call to 6 platforms; 0 plaintext tokens | Multi-platform X/LinkedIn/Threads/Bluesky/Mastodon/Substack scheduling with Typefully API v2, off-round-minute queues, and S3 presigned upload fix | Automation worker / social publishing pipeline |
 
@@ -97,7 +97,7 @@ Prefer an interactive browser view before downloading? Open the live portal at [
 Cold Git Bash spawns average 824 ms on Windows 11 and occasionally fork-fail under concurrent agent turns. Keeping one warm hidden session cuts median latency to 78 ms (14 ms for warm POSIX pool calls, 1.2 ms for in-process Python built-ins like `grep`, `find`, `diff`, and `jq`). Spawning processes suspended and attaching them via `AssignProcessToJobObject` stops timed-out children from leaking orphan processes.
 
 ### 8x hard-pixel UI QA (`pack/03`)
-Frontier models caught only 1 of 36 single-pixel shifts on full-window 1x screenshots. Switching to 8x nearest-neighbor crops at both 100% and 125% DPI raised detection to 11 of 12 with zero false alarms, paired with a rest-vs-300ms settle diff to catch Chromium text snapping sharp after transform animations end.
+Frontier models caught only 1 of 36 single-pixel shifts on full-window 1x screenshots. Switching to 8x nearest-neighbor crops at both 100% and 125% DPI raised detection to 11 of 12 in one test with zero false alarms, paired with a rest-vs-300ms settle diff to catch Chromium text snapping sharp after transform animations end.
 
 ### Token ROI and blind review (`pack/02`)
 Defaulting standard implementation and review seats to `medium` effort cut token burn by 51% to 59%, escalating to `xhigh` only when replay checks drop. Sending diff-only patches without author rationale to a fresh reader caught defects across 4 of 4 audited patches in 2.92 minutes. Compiling any workflow that runs cleanly three times into a CLI command drops run four to zero reasoning tokens.
